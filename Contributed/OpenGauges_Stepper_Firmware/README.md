@@ -10,7 +10,9 @@ One sketch runs all five stepper gauges: [wind direction](../OpenGauges_WindGaug
 - **Settings page while it runs:** backlight (on at dusk, always on or always off), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
 - **Wireless updates (OTA):** after the first USB upload, upload over Wi-Fi from the Arduino IDE.
 - **Never hangs on homing:** if the magnet isn't found the gauge carries on, shows a red warning LED and retries every hour.
+- **Rides out Wi-Fi drop-outs:** if the Wi-Fi goes (a router restart, say), the gauge keeps asking to rejoin, then reconnects to its feed by itself. If a feed goes quiet for 15 minutes it reconnects to that too. After 10 minutes with no Wi-Fi at all it restarts.
 - **Works straight away:** the feed is filled in with a live demo station, so a new gauge moves as soon as it's online. Swap in your own feed when you're ready.
+- **No weather station? Use Open-Meteo:** free modelled weather data for your location, with no account or key. See [No weather station: Open-Meteo](#no-weather-station-open-meteo).
 
 ## Hardware
 
@@ -39,8 +41,10 @@ The ring turns **cyan** and the gauge makes its own Wi-Fi network, **`OpenGauge-
 
 1. Pick your Wi-Fi network and type its password.
 2. **Which gauge is this?** Choosing the type fills in that gauge's feed topic and units, and shows the address of the gauge's settings page (e.g. `http://opengauge-winddirection.local`). Note it down.
-3. **Weather feed:** MQTT server, port, optional username and password, topic, and the units of a key with no units in its name. Leave the demo values in to start with if you like.
-4. **Location:** latitude and longitude, for switching the backlight on at dusk.
+3. **Weather data:** where the readings come from: *A weather station (MQTT)* or *No station: Open-Meteo*.
+   - For a station: MQTT server, port, optional username and password, topic, and the units of a key with no units in its name. Leave the demo values in to start with if you like.
+   - For Open-Meteo there's nothing else to fill in apart from the location.
+4. **Location:** latitude and longitude, for Open-Meteo and for switching the backlight on at dusk.
 5. **Save.** The gauge joins your Wi-Fi, restarts once under its new name, homes, runs its self-test and starts showing live data.
 
 <!-- Setup page screenshots to add (from a phone): images/setup_menu.png (the opening menu),
@@ -83,7 +87,7 @@ If the address doesn't open:
 | Section | What it does |
 |---|---|
 | Backlight | on at dusk (until an off time), always on or always off; location; brightness. Applies and saves straight away, and shows today's dusk time. |
-| Weather feed | server, port, username, password, topic and units. Applies and saves straight away. The status line shows whether data is arriving: *not connected*, *connected but no messages on this topic*, *messages arriving but no reading found in them*, or *✓ data arriving*. |
+| Weather data | where the readings come from: a weather station (MQTT: server, port, username, password, topic and units) or Open-Meteo. Applies and saves straight away. The status line shows whether data is arriving: for a station, *not connected*, *connected but no messages on this topic*, *messages arriving but no reading found in them*, or *✓ data arriving*; for Open-Meteo, *✓ modelled data arriving* and how long ago it updated. |
 | Pointer tuning | see below |
 | LEDs | **LED finder** lights one LED red for 5 seconds. On pressure and temperature, set the **LED numbers beside RISING and FALLING**; *Apply & show* lights both sets so you can check them. On wind speed, set **where LED 0 sits** for the day's-max LED; *Apply & test* moves the pointer and lights the LED that should sit beside it. Saved straight away. |
 | Gauge type | changes the type and restarts. Each type keeps its own feed and tuning. |
@@ -123,7 +127,27 @@ To change the Wi-Fi network or the wireless-upload password, hold **BOOT** while
 
 If the saved Wi-Fi can't be found at start-up, the setup page opens by itself for 3 minutes. If no one uses it, the gauge goes back to trying the saved network and never reboots in a loop.
 
+## No weather station: Open-Meteo
+
+If you don't have a station, choose **No station: Open-Meteo** under *Weather data* on the setup or settings page, and make sure the gauge's location is set. The gauge then gets its readings from [Open-Meteo](https://open-meteo.com/), a free, open-source weather service. There's no account, key or sign-up.
+
+**This is modelled data for your location, not measurements.** Open-Meteo works out the weather at your latitude and longitude from national weather models. Its current conditions come in 15-minute steps, and the models behind them are rerun regularly with fresh observations: in the UK and Ireland, the Met Office's 2 km UKV model is rerun every hour. It's a good picture of the weather where you are, but it can differ from what's happening outside, and short gusts and passing showers are smoothed out. The settings page shows *modelled (Open-Meteo)* next to the reading, so it's always clear.
+
+| Gauge | Open-Meteo value |
+|---|---|
+| Wind direction | wind direction at 10 m |
+| Wind speed | wind gusts at 10 m (the day's-max LED still works) |
+| Air pressure | pressure at mean sea level (the 3-hour trend still works) |
+| Temperature | temperature at 2 m (the 3-hour trend still works) |
+| Daily rainfall | today's rain so far, added up from each hour since midnight. Forecast rain for later in the day isn't counted. |
+
+**Staying within the free limits.** The gauge checks every 15 minutes, to match the 15-minute steps, which is about 100 requests a day. Open-Meteo's free service is for non-commercial use, up to 10,000 requests a day. A small random delay stops gauges all asking at the same moment. If a request fails, the gauge waits longer each time before trying again, and waits at least 30 minutes if Open-Meteo says it's being asked too often. The limit is counted per internet connection, so a house or classroom full of gauges is still well inside it.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## What each gauge does
+
+With a weather station, the gauge reads these from its feed:
 
 | Gauge | Scale | Feed (JSON keys tried, best first) | Extra |
 |---|---|---|---|

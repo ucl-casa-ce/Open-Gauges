@@ -19,6 +19,9 @@
     Backlight, weather feed (with a live check that data is arriving), pointer tuning
     and gauge type. The page is served for 10 minutes after start-up or after it was
     last used; restart the gauge or press its BOOT button to open it again.
+  - Rejoins the Wi-Fi and the feed by itself after a drop-out (restarts after 10 min without Wi-Fi).
+  - No weather station? Choose Open-Meteo as the data source (setup or settings page):
+    modelled data for the gauge's location, free, no key. Checked every 15 minutes.
   - Back to the full setup page (e.g. a new Wi-Fi network): hold BOOT while the ring is
     RED at power-up. If the saved Wi-Fi can't be found at start-up, the setup page opens
     for 3 minutes by itself, then the gauge keeps trying the saved network.
@@ -41,6 +44,7 @@
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <WebServer.h>
+#include <HTTPClient.h>
 #include <ESPmDNS.h>
 #include <ArduinoOTA.h>
 #include <Preferences.h>
@@ -175,9 +179,11 @@ const Profile profiles[G_COUNT] = {
 // SETTINGS (saved in flash; set from the phone)
 // ===========================================================================
 enum LightsMode { LIGHTS_ON = 0, LIGHTS_OFF = 1, LIGHTS_DUSK = 2 };
+enum Source { SRC_MQTT = 0, SRC_OPENMETEO = 1 };   // weather station, or modelled data for the location
 
 struct Config {
   int   gaugeType      = G_NONE;
+  int   source         = SRC_MQTT;
   char  mqttServer[64] = "mqtt.cetools.org";
   int   mqttPort       = 1883;
   char  mqttUser[32]   = "";
@@ -275,6 +281,7 @@ void loadConfig() {
   prefs.begin("ogauge", true);
   cfg.gaugeType = getI("gtype", G_NONE);
   if (cfg.gaugeType < G_NONE || cfg.gaugeType >= G_COUNT) cfg.gaugeType = G_NONE;
+  cfg.source = getI("src", cfg.source) == SRC_OPENMETEO ? SRC_OPENMETEO : SRC_MQTT;
   getStr("server", cfg.mqttServer, sizeof(cfg.mqttServer));
   cfg.mqttPort   = getI("port", cfg.mqttPort);
   getStr("user", cfg.mqttUser, sizeof(cfg.mqttUser));
@@ -294,6 +301,7 @@ void loadConfig() {
 void saveConfig() {
   prefs.begin("ogauge", false);
   prefs.putInt("gtype",     cfg.gaugeType);
+  prefs.putInt("src",       cfg.source);
   prefs.putString("server", cfg.mqttServer);
   prefs.putInt("port",      cfg.mqttPort);
   prefs.putString("user",   cfg.mqttUser);
@@ -524,8 +532,10 @@ void computeTrend() {
 void updateHistorySlot() {
   if (millis() - slotStartMs < slotMs) return;
   slotStartMs += slotMs;
-  if (slotN > 0) {
-    history[histHead] = slotSum / slotN;
+  float slotVal = slotN > 0 ? slotSum / slotN : NAN;
+  if (slotN == 0 && cfg.source == SRC_OPENMETEO) slotVal = currentVal;   // updates are 15 min apart
+  if (!isnan(slotVal)) {
+    history[histHead] = slotVal;
     histHead = (histHead + 1) % SLOTS;
     if (histCount < SLOTS) histCount++;
     saveHistory();
@@ -772,15 +782,16 @@ float extractValue(const char* topic, byte* payload, unsigned int length) {
   return v;
 }
 
-void mqttCallback(char* topic, byte* payload, unsigned int length) {
+// A new reading, from the station or from Open-Meteo
+void handleReading(float v) {
   const Profile& p = P();
   lastMsgMs = millis(); msgCount++;
-  float v = extractValue(topic, payload, length);
   lastMsgHadValue = !isnan(v) && v >= p.minValid && v <= p.maxValid;
   if (!lastMsgHadValue) return;
   if (p.full360) v = normDeg(v);
 
-  currentVal = (isnan(currentVal) || p.smoothing >= 1.0f) ? v : currentVal + p.smoothing * (v - currentVal);
+  bool smooth = p.smoothing < 1.0f && cfg.source == SRC_MQTT;    // model data is smooth already
+  currentVal = (isnan(currentVal) || !smooth) ? v : currentVal + p.smoothing * (v - currentVal);
   if (p.extra == EX_TREND)  { slotSum += v; slotN++; computeTrend(); }
   if (p.extra == EX_DAYMAX) updateDayMax(v);
 
@@ -791,26 +802,180 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   }
 }
 
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  mqttQuietSince = millis();
+  handleReading(extractValue(topic, payload, length));
+}
+
+unsigned long mqttLastTry = 0;
+unsigned long mqttQuietSince = 0;       // last message (or connection): spots a feed that's gone silent
+const unsigned long mqttQuietMs = 15UL * 60UL * 1000UL;
+volatile bool netChanged = false;       // Wi-Fi dropped or rejoined: the old MQTT connection is dead
+
 void connectMqtt() {
   client.disconnect();
   client.setServer(cfg.mqttServer, cfg.mqttPort);
+  mqttLastTry = 0;                      // try straight away
 }
 
 void serviceMqtt() {
+  if (cfg.source != SRC_MQTT) { if (client.connected()) client.disconnect(); return; }
   if (WiFi.status() != WL_CONNECTED) return;
+  if (netChanged) {                     // after a Wi-Fi drop the old connection can look alive but never deliver
+    netChanged = false;
+    if (client.connected()) { Serial.println("Network changed: reconnecting to MQTT"); client.disconnect(); }
+    mqttLastTry = 0;
+  }
+  if (client.connected() && millis() - mqttQuietSince > mqttQuietMs) {
+    Serial.println("No MQTT messages for 15 minutes: reconnecting");
+    client.disconnect();
+    mqttLastTry = 0;
+  }
   if (!client.connected()) {
-    static unsigned long lastTry = 0;
-    if (lastTry && millis() - lastTry < 5000) return;     // retry every 5 s, never block
-    lastTry = millis();
+    if (mqttLastTry && millis() - mqttLastTry < 5000) return;   // retry every 5 s
+    mqttLastTry = millis();
     String id = "OpenGauge-" + String(P().name) + "-" + deviceId;
     Serial.print("Connecting to MQTT... ");
     bool ok = strlen(cfg.mqttUser) ? client.connect(id.c_str(), cfg.mqttUser, cfg.mqttPass)
                                    : client.connect(id.c_str());
-    if (ok) { Serial.printf("connected, topic %s\n", ts.topic); client.subscribe(ts.topic); }
+    if (ok) { Serial.printf("connected, topic %s\n", ts.topic); client.subscribe(ts.topic); mqttQuietSince = millis(); }
     else    Serial.printf("failed rc=%d\n", client.state());
     return;
   }
   client.loop();
+}
+
+// ===========================================================================
+// OPEN-METEO — modelled data for the gauge's location, for anyone without a station
+// ===========================================================================
+// Free for non-commercial use, no key, up to 10,000 calls a day: a gauge makes about 100.
+// The values come from weather models in 15-minute steps, not from measurements.
+// Weather data by Open-Meteo.com, CC BY 4.0.
+const unsigned long omIntervalMs = 15UL * 60UL * 1000UL;        // the models' 15-minute steps
+const unsigned long omBackoffMaxMs = 60UL * 60UL * 1000UL;
+const char* const omVars[G_COUNT] = { "wind_direction_10m", "wind_gusts_10m", "pressure_msl",
+                                      "temperature_2m", "precipitation" };
+WiFiClient    omClient;
+unsigned long omNextMs = 0;          // when to ask next
+unsigned long omBackoffMs = 0;       // grows after failures
+int           omLastCode = 0;
+String        omError = "";
+
+bool locationSet() { return cfg.latitude != 0.0f || cfg.longitude != 0.0f; }
+unsigned long omJitterMs() { return (unsigned long)random(60000); }   // gauges don't all ask at once
+
+bool fetchOpenMeteo() {
+  const char* var = omVars[cfg.gaugeType];
+  char url[256];
+  if (cfg.gaugeType == G_RAIN)       // today's hours, to add up the rain so far
+    snprintf(url, sizeof(url), "http://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+             "&current=precipitation&hourly=precipitation&forecast_days=1&timezone=auto",
+             cfg.latitude, cfg.longitude);
+  else
+    snprintf(url, sizeof(url), "http://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+             "&current=%s&wind_speed_unit=mph&timezone=auto", cfg.latitude, cfg.longitude, var);
+
+  HTTPClient http;
+  http.setConnectTimeout(5000);
+  http.setTimeout(8000);
+  if (!http.begin(omClient, url)) { omError = "couldn't start the request"; return false; }
+  omLastCode = http.GET();
+  if (omLastCode != 200) {
+    if (omLastCode == 429)    omError = "asked too often, waiting";
+    else if (omLastCode > 0)  omError = "HTTP " + String(omLastCode);
+    else                      omError = "no connection (" + HTTPClient::errorToString(omLastCode) + ")";
+    http.end();
+    return false;
+  }
+  String body = http.getString();
+  http.end();
+
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) { omError = "unreadable answer"; return false; }
+  JsonVariant cur = doc["current"];
+  const char* curTime = cur["time"] | "";
+  float v;
+  if (cfg.gaugeType == G_RAIN) {
+    // Each hourly value is the rain in the hour before its time: add 01:00 ... now,
+    // plus the current 15 minutes if we're part-way through an hour
+    JsonArray times = doc["hourly"]["time"].as<JsonArray>();
+    JsonArray rain  = doc["hourly"]["precipitation"].as<JsonArray>();
+    if (times.isNull() || rain.isNull() || strlen(curTime) < 16) { omError = "no rainfall in the answer"; return false; }
+    v = 0;
+    for (size_t i = 0; i < times.size() && i < rain.size(); i++) {
+      const char* t = times[i] | "";
+      if (strlen(t) < 16 || !strcmp(t + 11, "00:00") || strcmp(t, curTime) > 0) continue;
+      JsonVariant r = rain[i];
+      float mm = readNumber(r);
+      if (!isnan(mm)) v += mm;
+    }
+    if (strcmp(curTime + 14, "00")) {
+      JsonVariant r = cur["precipitation"];
+      float mm = readNumber(r);
+      if (!isnan(mm)) v += mm;
+    }
+  } else {
+    JsonVariant r = cur[var];
+    v = readNumber(r);
+  }
+  if (isnan(v)) { omError = "no reading in the answer"; return false; }
+  Serial.printf("Open-Meteo %s: %.1f %s\n", curTime, v, P().unit);
+  handleReading(v);
+  return true;
+}
+
+void serviceOpenMeteo() {
+  if (cfg.source != SRC_OPENMETEO || cfg.gaugeType < 0 || WiFi.status() != WL_CONNECTED) return;
+  if (!locationSet()) { omError = "set the gauge's location first"; return; }
+  if ((long)(millis() - omNextMs) < 0) return;
+  if (fetchOpenMeteo()) {
+    omError = ""; omBackoffMs = 0;
+    omNextMs = millis() + omIntervalMs + omJitterMs();
+  } else {
+    omBackoffMs = omBackoffMs ? omBackoffMs * 2 : 2UL * 60UL * 1000UL;
+    if (omLastCode == 429 && omBackoffMs < 30UL * 60UL * 1000UL) omBackoffMs = 30UL * 60UL * 1000UL;
+    if (omBackoffMs > omBackoffMaxMs) omBackoffMs = omBackoffMaxMs;
+    omNextMs = millis() + omBackoffMs + omJitterMs();
+    Serial.printf("Open-Meteo: %s. Next try in %lu min\n", omError.c_str(), omBackoffMs / 60000);
+  }
+}
+
+void askOpenMeteoSoon() { omNextMs = millis() + 1000; omBackoffMs = 0; }
+
+// ===========================================================================
+// WI-FI WATCHDOG — the ESP32 doesn't always rejoin by itself (e.g. after a router restart)
+// ===========================================================================
+const unsigned long wifiRetryMs   = 30UL * 1000UL;          // ask to rejoin every 30 s
+const unsigned long wifiRestartMs = 10UL * 60UL * 1000UL;   // still nothing after 10 min: restart
+
+void serviceWiFi() {
+  static unsigned long downSince = 0, lastKick = 0;
+  if (WiFi.status() == WL_CONNECTED) {
+    if (downSince) {
+      Serial.printf("Wi-Fi back after %lu s, IP %s\n", (millis() - downSince) / 1000, WiFi.localIP().toString().c_str());
+      downSince = 0;
+      netChanged = true;
+      if (cfg.source == SRC_OPENMETEO) askOpenMeteoSoon();
+    }
+    return;
+  }
+  if (!downSince) {
+    downSince = millis() | 1; lastKick = millis();
+    netChanged = true;
+    Serial.println("Wi-Fi lost: reconnecting");
+    return;
+  }
+  if (millis() - downSince > wifiRestartMs) {
+    Serial.println("No Wi-Fi for 10 minutes: restarting");
+    delay(200);
+    ESP.restart();
+  }
+  if (millis() - lastKick > wifiRetryMs) {
+    lastKick = millis();
+    Serial.println("Still no Wi-Fi: trying again");
+    WiFi.disconnect();
+    WiFi.begin();
+  }
 }
 
 // ===========================================================================
@@ -873,7 +1038,14 @@ bool runSetupPortal(unsigned long timeoutS, bool onlyIfNoWiFi, bool showWiFiPass
   snprintf(lonBuf, sizeof(lonBuf), "%.4f", cfg.longitude);
 
   WiFiManagerParameter pType(typeHtml.c_str());
-  WiFiManagerParameter hFeed("<h3>Weather feed (MQTT)</h3><p><small>Filled in with a live demo station, "
+  String srcHtml = String("<h3>Weather data</h3><label for='src'>Where does the gauge get its readings?</label>"
+                   "<select name='src' id='src'><option value='0'") + (cfg.source == SRC_MQTT ? " selected" : "") +
+                   ">A weather station (MQTT)</option><option value='1'" + (cfg.source == SRC_OPENMETEO ? " selected" : "") +
+                   ">No station: Open-Meteo</option></select><p><small><b>Open-Meteo</b> gives modelled data for the "
+                   "location below, not measurements, updated every 15 minutes. Free, no account. The MQTT settings "
+                   "are then ignored.</small></p>";
+  WiFiManagerParameter pSrc(srcHtml.c_str());
+  WiFiManagerParameter hFeed("<h3>Weather station (MQTT)</h3><p><small>Filled in with a live demo station, "
                              "so the gauge works straight away. Change it to your own feed.</small></p>");
   WiFiManagerParameter pServer("server", "MQTT server", cfg.mqttServer, sizeof(cfg.mqttServer) - 1);
   WiFiManagerParameter pPort("port", "Port", portBuf, 6, "type='number'");
@@ -882,7 +1054,7 @@ bool runSetupPortal(unsigned long timeoutS, bool onlyIfNoWiFi, bool showWiFiPass
   WiFiManagerParameter pTopic("topic", "Topic", all[ut].topic, sizeof(ts.topic) - 1);
   WiFiManagerParameter pUnits(unitsHtml.c_str());
   WiFiManagerParameter pJs(js.c_str());
-  WiFiManagerParameter hLoc("<h3>Location</h3><p><small>For switching the backlight on at dusk. Decimal degrees, "
+  WiFiManagerParameter hLoc("<h3>Location</h3><p><small>For Open-Meteo, and for switching the backlight on at dusk. Decimal degrees, "
                             "west negative (London 51.51, -0.13). In Google Maps, long-press a spot to see them. "
                             "Backlight mode and pointer tuning are on the settings page once the gauge is running.</small></p>");
   WiFiManagerParameter pLat("lat", "Latitude", latBuf, 12, "type='number' step='any'");
@@ -890,7 +1062,7 @@ bool runSetupPortal(unsigned long timeoutS, bool onlyIfNoWiFi, bool showWiFiPass
   WiFiManagerParameter pOta("ota", "Password for wireless uploads (blank = none)", cfg.otaPass, sizeof(cfg.otaPass) - 1,
                             "type='password' autocomplete='new-password'");
 
-  WiFiManagerParameter* params[] = { &pType, &hFeed, &pServer, &pPort, &pUser, &pPass, &pTopic, &pUnits, &pJs,
+  WiFiManagerParameter* params[] = { &pType, &pSrc, &hFeed, &pServer, &pPort, &pUser, &pPass, &pTopic, &pUnits, &pJs,
                                      &hLoc, &pLat, &pLon, &pOta };
   for (auto* p : params) wm.addParameter(p);
 
@@ -899,6 +1071,7 @@ bool runSetupPortal(unsigned long timeoutS, bool onlyIfNoWiFi, bool showWiFiPass
       int t = wm.server->arg("gtype").toInt();
       if (t >= 0 && t < G_COUNT) cfg.gaugeType = t;
     }
+    if (wm.server->hasArg("src")) cfg.source = wm.server->arg("src").toInt() == SRC_OPENMETEO ? SRC_OPENMETEO : SRC_MQTT;
     strlcpy(cfg.mqttServer, pServer.getValue(), sizeof(cfg.mqttServer));
     cfg.mqttPort = atoi(pPort.getValue()); if (cfg.mqttPort <= 0) cfg.mqttPort = 1883;
     strlcpy(cfg.mqttUser, pUser.getValue(), sizeof(cfg.mqttUser));
@@ -1140,6 +1313,9 @@ void sendStatus() {
   d["dusk"] = duskToday();
   d["server"] = cfg.mqttServer; d["port"] = cfg.mqttPort; d["user"] = cfg.mqttUser;
   d["topic"] = ts.topic; d["units"] = ts.units;
+  d["src"] = cfg.source;
+  d["loc"] = locationSet();
+  d["err"] = omError;
   d["mqtt"] = client.connected();
   d["age"] = lastMsgMs ? (long)((millis() - lastMsgMs) / 1000) : -1;
   d["ok"] = lastMsgHadValue;
@@ -1160,7 +1336,7 @@ body{font-family:-apple-system,system-ui,sans-serif;max-width:440px;margin:auto;
 h2{margin:.2em 0}h3{margin:1.4em 0 .4em;border-top:1px solid #333;padding-top:.8em}p{color:#aaa;font-size:.9em;margin:.35em 0}
 button{font-size:1em;padding:.7em;margin:3px 0;border:0;border-radius:8px;background:#2a6;color:#fff;width:100%}
 input,select{font-size:1.1em;width:100%;box-sizing:border-box;padding:.45em;margin:2px 0;border-radius:8px;border:1px solid #555;background:#222;color:#fff}
-label{font-size:.85em;color:#aaa}.row{display:flex;gap:6px;align-items:center}.row>*{flex:1}
+a{color:#8cf}label{font-size:.85em;color:#aaa}.row{display:flex;gap:6px;align-items:center}.row>*{flex:1}
 .alt{background:#456}.warn{background:#a52}.st{font-size:.9em;color:#8c8}.bad{color:#e96}
 </style></head><body>
 <h2 id="title">Open Gauges</h2><div class="st" id="st">…</div>
@@ -1168,22 +1344,29 @@ label{font-size:.85em;color:#aaa}.row{display:flex;gap:6px;align-items:center}.r
 <h3>Backlight</h3>
 <select id="lm"><option value="2">On at dusk</option><option value="0">On all the time</option><option value="1">Off all the time</option></select>
 <label>Off at (for “On at dusk”; 00:00 is midnight)</label><input id="off" type="time">
-<label>Location, for working out dusk: decimal degrees, west negative (London 51.51, −0.13). Long-press a spot in Google Maps to see them.</label>
+<label>Location, for working out dusk (and for Open-Meteo): decimal degrees, west negative (London 51.51, −0.13). Long-press a spot in Google Maps to see them.</label>
 <div class="row"><input id="lat" type="number" step="any" inputmode="decimal" placeholder="Latitude">
 <input id="lon" type="number" step="any" inputmode="decimal" placeholder="Longitude"></div>
 <label>Brightness (0–255)</label><input id="bright" type="number" min="0" max="255">
 <button onclick="lights()">Apply &amp; save backlight</button>
 <p id="lt"></p>
 
-<h3>Weather feed</h3>
+<h3>Weather data</h3>
 <p id="feedst"></p>
-<label>MQTT server</label><input id="server">
+<label>Where the readings come from</label>
+<select id="src" onchange="srcShow()"><option value="0">A weather station (MQTT)</option>
+<option value="1">No station: Open-Meteo (modelled)</option></select>
+<div id="omnote"><p><b>Modelled, not measured.</b> Open-Meteo works out the weather at the location set under
+Backlight from national weather models, in 15-minute steps. The models are rerun every hour or so, taking in
+observations, but it can still differ from what's happening outside, and short gusts and showers are smoothed out.
+The gauge checks every 15 minutes. Free, no account. Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).</p></div>
+<div id="mqttf"><label>MQTT server</label><input id="server">
 <div class="row"><div><label>Port</label><input id="port" type="number"></div>
 <div><label>Units of a bare key</label><select id="units"></select></div></div>
 <div class="row"><div><label>Username</label><input id="user" autocomplete="off"></div>
 <div><label>Password</label><input id="pass" type="password" placeholder="unchanged" autocomplete="new-password"></div></div>
-<label>Topic</label><input id="topic">
-<button onclick="feed()">Apply &amp; save feed</button>
+<label>Topic</label><input id="topic"></div>
+<button onclick="feed()">Apply &amp; save</button>
 
 <h3>Pointer tuning</h3>
 <p><b>Home offset</b>: how far the pointer turns on from the magnet to reach the top of the dial (12 o'clock).
@@ -1237,17 +1420,24 @@ function info(j){I=j;$('title').textContent='Open Gauges: '+j.title;$('units').i
  $('ends').style.display=j.full360?'none':'';
  $('words').style.display=j.extra=='trend'?'':'none';$('maxled').style.display=j.extra=='daymax'?'':'none';}
 function show(j){
- if(first){['home','back','tlo','thi','lm','off','lat','lon','bright','server','port','user','topic','units','rise','fall','led0'].forEach(k=>{$(k).value=(typeof j[k]=='number'&&!['lm','port','bright'].includes(k))?j[k].toFixed(k=='lat'||k=='lon'?4:1):j[k];});first=false;}
+ if(first){['home','back','tlo','thi','lm','off','lat','lon','bright','src','server','port','user','topic','units','rise','fall','led0'].forEach(k=>{$(k).value=(typeof j[k]=='number'&&!['lm','port','bright','src'].includes(k))?j[k].toFixed(k=='lat'||k=='lon'?4:1):j[k];});srcShow();first=false;}
  $('st').textContent=(j.test?'Tuning':'Live')+' · '+(j.v==null?'no reading yet':j.v.toFixed(1)+' '+I.unit)+
-  (j.homed?'':' · ⚠ homing failed')+(j.dirty?' · tuning not saved':'')+(j.extra?' · '+j.extra:'');
+  (j.src==1?' · modelled (Open-Meteo)':'')+(j.homed?'':' · ⚠ homing failed')+(j.dirty?' · tuning not saved':'')+(j.extra?' · '+j.extra:'');
  $('lt').textContent='Backlight is '+(j.lit?'on':'off')+(j.lm==2?(j.dusk>=0?' · dusk today '+hm(j.dusk)+', off at '+j.off:' · waiting for the clock'):'');
- let f=!j.mqtt?'Not connected to the MQTT server':j.age<0?'Connected, no messages yet on this topic':
-  (j.ok?'✓ Data arriving: last message '+j.age+' s ago':'Messages arriving ('+j.age+' s ago) but no reading found in them: check the topic and units');
- $('feedst').textContent=f;$('feedst').className=(j.mqtt&&j.ok)?'st':'bad';}
+ let f,good;
+ if(j.src==1){good=j.ok&&j.age>=0&&!j.err;
+  f=!j.loc?'Set the location under Backlight, then Open-Meteo can find your weather':
+   j.age<0?(j.err?'Open-Meteo: '+j.err:'Asking Open-Meteo…'):
+   (j.ok?'✓ Modelled data arriving: updated '+Math.round(j.age/60)+' min ago':'Open-Meteo answered, but with no usable reading')+(j.err?' · last try: '+j.err:'');}
+ else{good=j.mqtt&&j.ok;
+  f=!j.mqtt?'Not connected to the MQTT server':j.age<0?'Connected, no messages yet on this topic':
+  (j.ok?'✓ Data arriving: last message '+j.age+' s ago':'Messages arriving ('+j.age+' s ago) but no reading found in them: check the topic and units');}
+ $('feedst').textContent=f;$('feedst').className=good?'st':'bad';}
+function srcShow(){let o=$('src').value=='1';$('omnote').style.display=o?'':'none';$('mqttf').style.display=o?'none':'';}
 function go(u){return fetch(u).then(r=>r.json()).then(show).catch(()=>{$('st').textContent='No answer: homing, restarting, or the page has closed (restart the gauge or press BOOT).';});}
 function setv(k){go('/set?'+k+'='+encodeURIComponent($(k).value));}
 function lights(){go('/lights?'+q({mode:$('lm').value,off:$('off').value,lat:$('lat').value,lon:$('lon').value,bright:$('bright').value}));}
-function feed(){let o={server:$('server').value,port:$('port').value,user:$('user').value,topic:$('topic').value,units:$('units').value};
+function feed(){let o={src:$('src').value,server:$('server').value,port:$('port').value,user:$('user').value,topic:$('topic').value,units:$('units').value};
  if($('pass').value)o.pass=$('pass').value;go('/feed?'+q(o));}
 function gtypeSet(){if(confirm('Change gauge type and restart?'))fetch('/type?t='+$('gtype').value).then(()=>{$('st').textContent='Restarting… reload this page in a minute (the address changes with the type).';});}
 fetch('/info').then(r=>r.json()).then(j=>{info(j);go('/status');});
@@ -1300,6 +1490,7 @@ void setupWeb() {
     if (web.hasArg("lon")) cfg.longitude = constrain(web.arg("lon").toFloat(), -180.0f, 180.0f);
     if (web.hasArg("bright")) cfg.brightness = constrain(web.arg("bright").toInt(), 0, 255);
     saveConfig();
+    if (cfg.source == SRC_OPENMETEO && (web.hasArg("lat") || web.hasArg("lon"))) askOpenMeteoSoon();
     backlightOn = !backlightOn;            // force a redraw
     updateBacklightState();
     ledsDirty = true;
@@ -1307,6 +1498,7 @@ void setupWeb() {
   });
 
   web.on("/feed", []() {                   // saved straight away, then reconnects
+    if (web.hasArg("src")) cfg.source = web.arg("src").toInt() == SRC_OPENMETEO ? SRC_OPENMETEO : SRC_MQTT;
     if (web.hasArg("server")) strlcpy(cfg.mqttServer, web.arg("server").c_str(), sizeof(cfg.mqttServer));
     if (web.hasArg("port"))   { int p = web.arg("port").toInt(); cfg.mqttPort = p > 0 ? p : 1883; }
     if (web.hasArg("user"))   strlcpy(cfg.mqttUser, web.arg("user").c_str(), sizeof(cfg.mqttUser));
@@ -1316,8 +1508,9 @@ void setupWeb() {
       strlcpy(ts.units, web.arg("units").c_str(), sizeof(ts.units));
     saveConfig();
     saveTypeSettings(cfg.gaugeType, ts);
-    lastMsgMs = 0; lastMsgHadValue = false; msgCount = 0;
-    connectMqtt();
+    lastMsgMs = 0; lastMsgHadValue = false; msgCount = 0; omError = "";
+    if (cfg.source == SRC_OPENMETEO) { client.disconnect(); askOpenMeteoSoon(); }
+    else connectMqtt();
     sendStatus();
   });
 
@@ -1398,6 +1591,7 @@ void setup() {
   // The C3 Super Mini's tiny antenna (and its power supply) cope better at low power
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { WiFi.setTxPower(WIFI_POWER_8_5dBm); }, ARDUINO_EVENT_WIFI_STA_START);
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { WiFi.setTxPower(WIFI_POWER_8_5dBm); }, ARDUINO_EVENT_WIFI_AP_START);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { netChanged = true; }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
 
   bool forceSetup = setupButtonHeld();     // red ring = the moment to hold BOOT
   connectWiFi(forceSetup);
@@ -1433,8 +1627,11 @@ void setup() {
   if (P().extra == EX_DAYMAX) loadDayMax();
 
   client.setBufferSize(4096);              // weeWX loop packets are bigger than the default
+  client.setSocketTimeout(5);              // a failed connect doesn't hold everything up for long
   client.setCallback(mqttCallback);
   connectMqtt();
+  omNextMs = millis() + 2000 + random(20000);    // first Open-Meteo request soon after start-up
+  if (cfg.source == SRC_OPENMETEO) Serial.println("Data: Open-Meteo (modelled, every 15 min)");
 
   backlightOn = !backlightOn;              // force the first update
   updateBacklightState();
@@ -1455,8 +1652,10 @@ void loop() {
   static unsigned long lastNet = 0;
   if (millis() - lastNet >= 50) {
     lastNet = millis();
+    serviceWiFi();
     if (WiFi.status() == WL_CONNECTED) ArduinoOTA.handle();
     serviceMqtt();
+    serviceOpenMeteo();
     if (webOn) {
       web.handleClient();
       if ((long)(millis() - webOffAt) > 0 && !testMode) {
