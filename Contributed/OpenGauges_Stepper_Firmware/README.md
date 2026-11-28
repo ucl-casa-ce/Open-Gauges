@@ -7,7 +7,7 @@ One sketch runs all five stepper gauges: [wind direction](../OpenGauges_WindGaug
 > **Beta.** The per-gauge sketches in each gauge's `firmware/` folder still work and stay in place until this one has been tested on every gauge.
 
 - **Set up from your phone:** Wi-Fi, gauge type, weather feed and location, on a setup page the gauge serves itself. No Wi-Fi passwords in the sketch.
-- **Settings page while it runs:** backlight (on at dusk, always on or always off), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
+- **Settings page while it runs:** backlight (on at dusk, always on or always off; colour; full ring or just a section of it), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
 - **Wireless updates (OTA):** after the first USB upload, upload over Wi-Fi from the Arduino IDE.
 - **Never hangs on homing:** if the magnet isn't found the gauge carries on, shows a red warning LED and retries every hour.
 - **Rides out Wi-Fi drop-outs:** if the Wi-Fi goes (a router restart, say), the gauge keeps asking to rejoin, then reconnects to its feed by itself. If a feed goes quiet for 15 minutes it reconnects to that too. After 10 minutes with no Wi-Fi at all it restarts.
@@ -32,7 +32,7 @@ Exactly the same as the individual gauges: ESP32-C3 Super Mini, 28BYJ-48 stepper
 
 1. **Libraries** (Library Manager): AccelStepper, PubSubClient, ArduinoJson (v7), Adafruit NeoPixel, and **WiFiManager by tzapu** (2.0.17 or later). Several libraries have similar names: it must be the one by tzapu.
 2. **Tools menu:** Board "ESP32C3 Dev Module", USB CDC On Boot "Enabled".
-3. **Partition Scheme:** **"Minimal SPIFFS (1.9MB APP with OTA)"**. The sketch also fits the default scheme, but only just, so use Minimal SPIFFS to leave room for updates. Don't use "Huge APP": it has no room for wireless updates.
+3. **Partition Scheme:** **"Minimal SPIFFS (1.9MB APP with OTA)"**. The sketch also fits the default scheme, but only just, so use Minimal SPIFFS to leave room for future versions. If you change the scheme on a gauge that is already running, upload over USB that once; wireless updates work as before afterwards. Don't use "Huge APP": it has no room for wireless updates.
 4. Open [`firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino`](firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino) and upload.
 
 ## First start: the setup page
@@ -86,7 +86,7 @@ If the address doesn't open:
 
 | Section | What it does |
 |---|---|
-| Backlight | on at dusk (until an off time), always on or always off; location; brightness. Applies and saves straight away, and shows today's dusk time. |
+| Backlight | on at dusk (until an off time), always on or always off; location; brightness. Applies and saves straight away, and shows today's dusk time. From v2, colour sliders (live preview); from v5, which part of the ring is lit: the full ring or a section of it (centre and width sliders, live preview), for a pool of light and shadow across a front-lit dial. |
 | Weather data | where the readings come from: a weather station (MQTT: server, port, username, password, topic and units) or Open-Meteo. Applies and saves straight away. The status line shows whether data is arriving: for a station, *not connected*, *connected but no messages on this topic*, *messages arriving but no reading found in them*, or *✓ data arriving*; for Open-Meteo, *✓ modelled data arriving* and how long ago it updated. |
 | Pointer tuning | see below |
 | LEDs | **LED finder** lights one LED red for 5 seconds. On pressure and temperature, set the **LED numbers beside RISING and FALLING**; *Apply & show* lights both sets so you can check them. On wind speed, set **where LED 0 sits** for the day's-max LED; *Apply & test* moves the pointer and lights the LED that should sit beside it. Saved straight away. |

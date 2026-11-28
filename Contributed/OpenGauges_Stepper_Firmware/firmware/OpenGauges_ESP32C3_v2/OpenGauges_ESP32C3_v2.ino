@@ -70,7 +70,7 @@
 #define LED_PIN   10    // LED strip DIN
 #define SETUP_BTN_PIN  9     // on-board BOOT button
 
-#define NUM_LEDS          84
+#define NUM_LEDS          89
 #define WARN_LED          0       // lit red while homing has failed
 #define HIGHLIGHT_BRIGHT  255     // trend / day's-max LEDs
 #define TREND_FADE_MIN    30      // lowest point of the pulse for a rapid change
