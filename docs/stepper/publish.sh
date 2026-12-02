@@ -16,5 +16,5 @@ cp "$APP" "$D/opengauges-stepper.bin"
 SIZE=$(wc -c < "$D/opengauges-stepper.bin" | tr -d ' ')
 N=$(printf '%s' "$N" | sed 's/"/\\"/g')
 printf '{\n  "version": %s,\n  "bin": "opengauges-stepper.bin",\n  "size": %s,\n  "notes": "%s"\n}\n' "$V" "$SIZE" "$N" > "$D/ota.json"
-sed -i.bak "s/\"version\": \"[0-9]*\"/\"version\": \"$V\"/" "$D/manifest.json" && rm -f "$D/manifest.json.bak"
+M=$(sed "s/\"version\": \"[0-9]*\"/\"version\": \"$V\"/" "$D/manifest.json") && printf '%s\n' "$M" > "$D/manifest.json"
 echo "docs/stepper now holds v$V ($SIZE bytes). Check FW_VERSION in the sketch is $V, then commit and push docs/stepper."
