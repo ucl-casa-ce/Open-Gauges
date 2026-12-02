@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Gauges: install the stepper gauge firmware</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;max-width:640px;margin:auto;padding:24px 18px 60px;background:#111;color:#eee;line-height:1.5}
+  h1{font-size:1.6em;margin:.2em 0 .1em}h2{font-size:1.15em;margin:1.8em 0 .4em;color:#8cf}
+  p,li{color:#ccc}a{color:#8cf}code{background:#222;padding:1px 5px;border-radius:4px}
+  .exp{background:#3a2a00;border:1px solid #a70;border-radius:10px;padding:12px 14px;color:#fd8;margin:1.2em 0}
+  .box{background:#1b1b1b;border:1px solid #333;border-radius:12px;padding:18px;margin:1.2em 0;text-align:center}
+  esp-web-install-button button{font-size:1.1em;padding:.8em 1.6em;border:0;border-radius:10px;background:#2a6;color:#fff;cursor:pointer}
+  .bad{color:#e96}small{color:#999}
+</style>
+</head>
+<body>
+<h1>Open Gauges</h1>
+<p>Install the firmware for the stepper gauges (wind direction, wind speed, air pressure, temperature and daily rainfall) straight from your browser. There's no Arduino IDE or libraries to set up. One firmware runs every gauge: you choose which gauge it is when you set it up.</p>
+
+<div class="exp"><b>Experimental.</b> The web installer is new and hasn't been tested on every computer and board. If it doesn't work for you, install with the Arduino IDE instead, as described in the <a href="https://github.com/ucl-casa-ce/Open-Gauges/tree/main/Contributed/OpenGauges_Stepper_Firmware">firmware README</a>.</div>
+
+<h2>You need</h2>
+<ul>
+  <li><b>Chrome or Edge on a computer</b> (Mac, Windows, Linux or a Chromebook). Safari, Firefox and phones can't talk to USB devices from a web page.</li>
+  <li><b>A USB-C data cable.</b> Some cables only carry power; if no port appears, try another cable.</li>
+  <li>The gauge's board: the <b>Open Gauges controller board</b> or an <b>ESP32-C3 Super Mini</b>.</li>
+</ul>
+
+<h2>Install</h2>
+<ol>
+  <li>Plug the gauge into the computer.</li>
+  <li>Press <b>Connect</b> below and choose the gauge's port (often <i>USB JTAG/serial debug unit</i>).</li>
+  <li>Choose <b>Install</b>.
+    <ul>
+      <li><b>A new gauge:</b> say yes to erasing the device.</li>
+      <li><b>Updating a gauge that's already set up:</b> don't erase, and its Wi-Fi and settings are kept.</li>
+    </ul>
+  </li>
+  <li>Wait for it to finish (a minute or two), then unplug and plug the gauge in again.</li>
+</ol>
+
+<div class="box">
+  <esp-web-install-button manifest="manifest.json">
+    <span slot="unsupported" class="bad">This browser can't install firmware. Use Chrome or Edge on a computer.</span>
+    <span slot="not-allowed" class="bad">The installer needs a secure (https) page. Open this page from its GitHub Pages address.</span>
+  </esp-web-install-button>
+  <p><small>If the gauge isn't found, hold its <b>BOOT</b> button while you plug it in, then press Connect again.</small></p>
+</div>
+
+<h2>Then</h2>
+<p>The ring turns <b>cyan</b> and the gauge makes its own Wi-Fi network, <code>OpenGauge-xxxx</code> (password <code>opengauge</code>). Join it on your phone and the setup page opens. If it doesn't pop up, go to <code>http://192.168.4.1</code>. Pick your Wi-Fi, choose which gauge it is, and save. The <a href="https://github.com/ucl-casa-ce/Open-Gauges/tree/main/Contributed/OpenGauges_Stepper_Firmware#first-start-the-setup-page">README</a> has the details.</p>
+
+<h2>Updates</h2>
+<p>Once a gauge is running, it checks for new versions once a day. To install one, open its settings page, go to <b>Firmware</b> and press <b>Install</b>. You don't need to plug it in again.</p>
+</body>
+</html>

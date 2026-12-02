@@ -1,0 +1,6 @@
+{
+  "version": 13,
+  "bin": "opengauges-stepper.bin",
+  "size": 1497408,
+  "notes": "Home Assistant discovery, and firmware updates from GitHub."
+}

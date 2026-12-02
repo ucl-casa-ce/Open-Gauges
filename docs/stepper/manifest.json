@@ -1,0 +1,16 @@
+{
+  "name": "Open Gauges stepper gauge",
+  "version": "13",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C3",
+      "parts": [
+        { "path": "opengauges-stepper.bootloader.bin", "offset": 0 },
+        { "path": "opengauges-stepper.partitions.bin", "offset": 32768 },
+        { "path": "opengauges-stepper.boot_app0.bin", "offset": 57344 },
+        { "path": "opengauges-stepper.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,9 @@ One sketch runs all five stepper gauges: [wind direction](../OpenGauges_WindGaug
 
 - **Set up from your phone:** Wi-Fi, gauge type, weather feed and location, on a setup page the gauge serves itself. No Wi-Fi passwords in the sketch.
 - **Settings page while it runs:** backlight (on at dusk, on between set times, always on or always off; colour; full ring or just a section of it), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
+- **Install from your browser (experimental):** a [web installer](https://ucl-casa-ce.github.io/Open-Gauges/stepper/) puts the firmware on a gauge from Chrome or Edge, with no Arduino IDE. (From v13.)
+- **Updates from GitHub:** the gauge checks for new versions once a day. Install one from its settings page or from Home Assistant, with no cable or IDE. (From v13.)
+- **Home Assistant:** the gauge adds itself through MQTT discovery, with its reading, backlight (on/off, brightness, colour), backlight mode, a re-home button and firmware updates. (From v13.)
 - **Wireless updates (OTA):** after the first USB upload, upload over Wi-Fi from the Arduino IDE.
 - **Optional gauge password:** one password protects the settings page and wireless uploads, and saved passwords are never shown on any page. (From v10.)
 - **Never hangs on homing:** if the magnet isn't found the gauge carries on, shows a red warning LED and retries every hour.
@@ -29,12 +32,19 @@ Exactly the same as the individual gauges: ESP32-C3 Super Mini, 28BYJ-48 stepper
 | GND | all grounds |
 | BOOT button (GPIO9, on the board) | opens the setup and settings pages |
 
+## Web installer (experimental)
+
+The quickest way to get the firmware onto a gauge: open **[the web installer](https://ucl-casa-ce.github.io/Open-Gauges/stepper/)** in Chrome or Edge on a computer, plug the gauge in by USB, press **Connect**, then **Install**. You don't need the Arduino IDE, libraries or any settings, and later versions install from the gauge's settings page.
+
+> **Experimental.** The web installer is new and hasn't been tested on every computer and board. If it doesn't work for you, use the Arduino IDE as below.
+
 ## Uploading (first time, by USB)
 
 1. **Libraries** (Library Manager): AccelStepper, PubSubClient, ArduinoJson (v7), Adafruit NeoPixel, and **WiFiManager by tzapu** (2.0.17 or later). Several libraries have similar names: it must be the one by tzapu.
 2. **Tools menu:** Board "ESP32C3 Dev Module", USB CDC On Boot "Enabled".
 3. **Partition Scheme:** **"Minimal SPIFFS (1.9MB APP with OTA)"**. From v10 the sketch no longer fits the default scheme (the IDE stops with *Sketch too big* / *text section exceeds available space*), so this setting is needed. Your saved settings are kept when you change it. If you change the scheme on a gauge that is already running, upload over USB that once; wireless updates work as before afterwards. Don't use "Huge APP": it has no room for wireless updates.
 4. Open [`firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino`](firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino) and upload.
+   From v13 the sketch folder also holds `github_ca.h` (the certificates for the GitHub update check). It opens as a second tab: keep the folder together.
 
 ## First start: the setup page
 
@@ -102,6 +112,8 @@ If the address doesn't open:
 | Pointer tuning | see below |
 | LEDs | **LED finder** lights one LED red for 5 seconds. On pressure and temperature, set the **LED numbers beside RISING and FALLING**; *Apply & show* lights both sets so you can check them. On wind speed, set **where LED 0 sits** for the day's-max LED; *Apply & test* moves the pointer and lights the LED that should sit beside it. Saved straight away. |
 | Gauge type | changes the type and restarts. Each type keeps its own feed and tuning. |
+| Home Assistant | (from v13) on/off, and Home Assistant's MQTT broker. See [Home Assistant](#home-assistant). |
+| Firmware | (from v13) the version this gauge runs, and whether a newer one is on GitHub. **Check for update**, and **Install** when there is one. See [Updates from GitHub](#updates-from-github). |
 | Settings page & password | (from v10) keep the page **always on** (the default) or have it **close 10 minutes after last use**. Set, change or remove the **gauge password** (restarts the gauge). |
 
 **Always on, by default (from v10).** The page runs over the home Wi-Fi connection the gauge already uses for its weather data, so leaving it on adds no radio signal. Only the setup network (`OpenGauge-xxxx`) broadcasts, and that only appears during setup. If you'd rather the page closed, choose *Closes 10 minutes after last use*. To open it again, double-tap the gauge (controller board, which has an accelerometer), press its **BOOT** button, or restart it: the ring flashes cyan. Before v10 the page always closed after 10 minutes.
@@ -134,6 +146,46 @@ While you're tuning, the gauge ignores the feed. It goes back to live readings b
 Once the gauge is on your Wi-Fi it shows up in the Arduino IDE under **Tools → Port** as a network port, `opengauge-<type>` (see [Finding your gauge on the network](#finding-your-gauge-on-the-network)). Choose it and upload as normal; the ring fills green as the update goes in. The IDE asks for a password even if you didn't set one: type anything. If you set a gauge password (a "password for wireless uploads" before v10), use that.
 
 An update goes into a spare slot in the flash and only takes over once it's complete and checked, so an interrupted upload leaves the old firmware running. Your settings aren't touched.
+
+## Updates from GitHub
+
+From v13 a gauge checks GitHub for a newer version once a day. You can also press **Check for update** on its settings page, under **Firmware**. When there is one, press **Install**. The ring fills green and the gauge restarts on the new version after about a minute. Your settings are kept. If the download fails, the old firmware carries on, so an update can't leave a gauge unusable.
+
+- **Over https, checked:** the gauge downloads only from GitHub over https and checks GitHub's certificate. The firmware is the one published in this repository's [`docs/stepper`](../../docs/stepper/) folder.
+- **The partition scheme matters:** updates need the "Minimal SPIFFS" partition scheme that v10 onwards already uses. A gauge first set up with the default scheme says so on the settings page. Install it once by USB or with the web installer and it updates normally from then on.
+- **Home Assistant** shows the same update as a firmware entity, which you can install from there too.
+
+### Publishing a new version (maintainers)
+
+The web installer and the update check both read `docs/stepper/` in this repository (served by GitHub Pages from `main` / `docs`). To release a version:
+
+1. Raise `FW_VERSION` at the top of the sketch.
+2. In the Arduino IDE, with Partition Scheme **Minimal SPIFFS (1.9MB APP with OTA)**, choose **Sketch → Export Compiled Binary**. The sketch folder gets a `build/esp32.esp32.esp32c3/` folder.
+3. Copy the build into `docs/stepper` with the script there, giving the build folder, the new version number and a one-line note:
+   `sh docs/stepper/publish.sh Contributed/OpenGauges_Stepper_Firmware/firmware/OpenGauges_ESP32C3_v14/build/esp32.esp32.esp32c3 14 "What's new"`
+   It copies the four parts (bootloader, partition table, boot_app0 and the app), and updates `ota.json` (version, size, notes) and `manifest.json`. It refuses a build that isn't Minimal SPIFFS. The installer writes the four parts separately rather than one merged image, so a gauge's saved Wi-Fi and settings survive unless you choose to erase.
+4. The `build/` folder itself stays out of git (it's in `firmware/.gitignore`).
+5. Commit and push. Gauges pick the new version up within a day, or straight away with **Check for update**. GitHub can take a few minutes to serve the new files.
+
+## Home Assistant
+
+From v13 a gauge can add itself to [Home Assistant](https://www.home-assistant.io/) through MQTT discovery. On the settings page, under **Home Assistant**:
+
+1. Choose **On**.
+2. Enter Home Assistant's MQTT broker: its IP address (or `homeassistant.local`), port (usually 1883), username and password. If you use the Mosquitto add-on, that's the Home Assistant machine itself, with a Home Assistant user. Leave the server blank if your weather feed already comes from that broker.
+3. Press **Save Home Assistant**. The status line shows **✓ Connected** once it's in.
+
+The gauge appears under **Settings → Devices & services → MQTT** as *Open Gauge <type>*, with:
+
+| Entity | What it does |
+|---|---|
+| Reading | the value the gauge is showing, in the gauge's units |
+| Backlight | a light: on/off, brightness and colour. Turning it on or off sets the backlight to *Always on* or *Always off*. |
+| Backlight mode | *On at dusk*, *On between set times*, *Always on* or *Always off*: use it to go back to a schedule |
+| Re-home pointer | re-homes the pointer and runs the self-test |
+| Firmware | shows when a newer version is on GitHub, and installs it |
+
+Changes made in Home Assistant are saved on the gauge, just like changes on the settings page. If the gauge goes offline, its entities show as *unavailable*. MQTT discovery is on by default in Home Assistant's MQTT integration. If nothing appears, check it's on there.
 
 ## Changing settings that are only on the setup page
 
