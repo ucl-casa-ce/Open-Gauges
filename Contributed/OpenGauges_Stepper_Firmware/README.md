@@ -7,8 +7,9 @@ One sketch runs all five stepper gauges: [wind direction](../OpenGauges_WindGaug
 > **Beta.** The per-gauge sketches in each gauge's `firmware/` folder still work and stay in place until this one has been tested on every gauge.
 
 - **Set up from your phone:** Wi-Fi, gauge type, weather feed and location, on a setup page the gauge serves itself. No Wi-Fi passwords in the sketch.
-- **Settings page while it runs:** backlight (on at dusk, always on or always off; colour; full ring or just a section of it), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
+- **Settings page while it runs:** backlight (on at dusk, on between set times, always on or always off; colour; full ring or just a section of it), weather feed with a live check that data is arriving, pointer tuning you can watch as you adjust, LED positions with an LED finder, and gauge type.
 - **Wireless updates (OTA):** after the first USB upload, upload over Wi-Fi from the Arduino IDE.
+- **Optional gauge password:** one password protects the settings page and wireless uploads, and saved passwords are never shown on any page. (From v10.)
 - **Never hangs on homing:** if the magnet isn't found the gauge carries on, shows a red warning LED and retries every hour.
 - **Rides out Wi-Fi drop-outs:** if the Wi-Fi goes (a router restart, say), the gauge keeps asking to rejoin, then reconnects to its feed by itself. If a feed goes quiet for 15 minutes it reconnects to that too. After 10 minutes with no Wi-Fi at all it restarts.
 - **Works straight away:** the feed is filled in with a live demo station, so a new gauge moves as soon as it's online. Swap in your own feed when you're ready.
@@ -32,19 +33,28 @@ Exactly the same as the individual gauges: ESP32-C3 Super Mini, 28BYJ-48 stepper
 
 1. **Libraries** (Library Manager): AccelStepper, PubSubClient, ArduinoJson (v7), Adafruit NeoPixel, and **WiFiManager by tzapu** (2.0.17 or later). Several libraries have similar names: it must be the one by tzapu.
 2. **Tools menu:** Board "ESP32C3 Dev Module", USB CDC On Boot "Enabled".
-3. **Partition Scheme:** **"Minimal SPIFFS (1.9MB APP with OTA)"**. The sketch also fits the default scheme, but only just, so use Minimal SPIFFS to leave room for future versions. If you change the scheme on a gauge that is already running, upload over USB that once; wireless updates work as before afterwards. Don't use "Huge APP": it has no room for wireless updates.
+3. **Partition Scheme:** **"Minimal SPIFFS (1.9MB APP with OTA)"**. From v10 the sketch no longer fits the default scheme (the IDE stops with *Sketch too big* / *text section exceeds available space*), so this setting is needed. Your saved settings are kept when you change it. If you change the scheme on a gauge that is already running, upload over USB that once; wireless updates work as before afterwards. Don't use "Huge APP": it has no room for wireless updates.
 4. Open [`firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino`](firmware/OpenGauges_ESP32C3/OpenGauges_ESP32C3.ino) and upload.
 
 ## First start: the setup page
 
-The ring turns **cyan** and the gauge makes its own Wi-Fi network, **`OpenGauge-xxxx`** (password `opengauge`). Join it on your phone and the setup page opens; if it doesn't, browse to `192.168.4.1`. Tap **Configure WiFi**, then:
+The ring turns **cyan** and the gauge makes its own Wi-Fi network, **`OpenGauge-xxxx`** (password `opengauge`). Join it on your phone and the setup page should pop up by itself. Tap **Configure WiFi**, then follow the steps below.
+
+> **If the setup page doesn't pop up** (common on iPhones): stay joined to `OpenGauge-xxxx`, open Safari or Chrome and go to **`http://192.168.4.1`**. Type the `http://` in full, as the page won't load over https.
+>
+> - **Still nothing?** Turn off **mobile data** for a moment. The gauge's network has no internet, so the phone quietly sends the browser over 4G/5G instead.
+> - **On Android**, if it asks whether to stay on a network with no internet, tap **Keep** / **Use network as is**.
+> - **If the gauge opened setup because it couldn't find its saved Wi-Fi**, the page only stays up for **3 minutes**. If the network disappears, restart the gauge and join again.
+
 
 1. Pick your Wi-Fi network and type its password.
 2. **Which gauge is this?** Choosing the type fills in that gauge's feed topic and units, and shows the address of the gauge's settings page (e.g. `http://opengauge-winddirection.local`). Note it down.
+   - **Name for this gauge** (optional): only needed if you have two or more of the same gauge on one Wi-Fi. A short name such as `kitchen` is added to the address: `http://opengauge-winddirection-kitchen.local`. The whole name can be 32 characters at most, so keep it to about 8 letters on a wind direction gauge.
 3. **Weather data:** where the readings come from: *A weather station (MQTT)* or *No station: Open-Meteo*.
    - For a station: MQTT server, port, optional username and password, topic, and the units of a key with no units in its name. Leave the demo values in to start with if you like.
    - For Open-Meteo there's nothing else to fill in apart from the location.
 4. **Location:** latitude and longitude, for Open-Meteo and for switching the backlight on at dusk.
+   - **Gauge password** (optional, from v10): protects the settings page (sign in with user name `gauge`) and wireless uploads. Leave it blank for none.
 5. **Save.** The gauge joins your Wi-Fi, restarts once under its new name, homes, runs its self-test and starts showing live data.
 
 <!-- Setup page screenshots to add (from a phone): images/setup_menu.png (the opening menu),
@@ -70,14 +80,15 @@ Each gauge's network name is set by its type:
 
 `xxxx` is a four-character code from the gauge's chip (e.g. `a3f0`). It's only in the setup network's name, so you can tell gauges apart in your phone's Wi-Fi list. A new gauge with no type chosen yet makes `OpenGauge-xxxx`. Changing the type changes the name, so a gauge switched from wind speed to temperature becomes `opengauge-temperature`.
 
-**Two gauges of the same type** on one network share a name, so only one answers at the `.local` address. Reach the other by its IP address.
+**Two or more gauges of the same type** on one network: give each a name (setup page, or **Gauge name** on the settings page). The name goes on the end of the address, the router name and the Arduino IDE port: `opengauge-winddirection-kitchen`, `opengauge-winddirection-office`. If a gauge starts up and finds another gauge already using its name, it takes the next free one (`-2`, `-3`...) and its settings page says so. That fallback depends on which gauge starts first, so it can swap after a power cut: a name is the reliable fix. (From v9.)
 
 If the address doesn't open:
 
 - **Router or LAN scanner** (e.g. Fing, LanScan): look for `opengauge-…`. Scanners and routers can keep the name a device had when it first joined, so a gauge that joined before it had a type may still show unnamed for a while. Bonjour-aware scanners list it as *Open Gauge Wind direction xxxx*.
 - **Mac:** `dns-sd -B _http._tcp local.` in Terminal lists every gauge on the network.
 - **Serial Monitor** (115200 baud): the last line at start-up gives the address and IP.
-- **10-minute window:** the settings page is only served for 10 minutes after start-up. Press BOOT to open it again.
+- **Settings page closed?** From v10 the page is always on, unless you chose *Closes 10 minutes after last use* on it. In that case, double-tap the gauge (controller board) or press its BOOT button, and the ring flashes cyan. Before v10 the page only ran for 10 minutes after start-up.
+- **Asked to sign in?** A gauge password is set: the user name is `gauge`.
 
 <p>
 <img src="images/settings_backlight.png" width="300" alt="Settings page: backlight">
@@ -86,13 +97,16 @@ If the address doesn't open:
 
 | Section | What it does |
 |---|---|
-| Backlight | on at dusk (until an off time), always on or always off; location; brightness. Applies and saves straight away, and shows today's dusk time. From v2, colour sliders (live preview); from v5, which part of the ring is lit: the full ring or a section of it (centre and width sliders, live preview), for a pool of light and shadow across a front-lit dial. |
+| Backlight | on at dusk (until an off time), on between set times (from v11: pick an *On at* and *Off at* time, e.g. 07:00 to 23:00; times past midnight work too), always on or always off; location; brightness. Applies and saves straight away, and shows today's dusk time. From v2, colour sliders (live preview); from v5, which part of the ring is lit: the full ring or a section of it (centre and width sliders, live preview), for a pool of light and shadow across a front-lit dial. |
 | Weather data | where the readings come from: a weather station (MQTT: server, port, username, password, topic and units) or Open-Meteo. Applies and saves straight away. The status line shows whether data is arriving: for a station, *not connected*, *connected but no messages on this topic*, *messages arriving but no reading found in them*, or *✓ data arriving*; for Open-Meteo, *✓ modelled data arriving* and how long ago it updated. |
 | Pointer tuning | see below |
 | LEDs | **LED finder** lights one LED red for 5 seconds. On pressure and temperature, set the **LED numbers beside RISING and FALLING**; *Apply & show* lights both sets so you can check them. On wind speed, set **where LED 0 sits** for the day's-max LED; *Apply & test* moves the pointer and lights the LED that should sit beside it. Saved straight away. |
 | Gauge type | changes the type and restarts. Each type keeps its own feed and tuning. |
+| Settings page & password | (from v10) keep the page **always on** (the default) or have it **close 10 minutes after last use**. Set, change or remove the **gauge password** (restarts the gauge). |
 
-The page is served for **10 minutes** after start-up, or after you last used it, so it isn't running all the time. To open it again, restart the gauge or press its **BOOT** button: the ring flashes cyan.
+**Always on, by default (from v10).** The page runs over the home Wi-Fi connection the gauge already uses for its weather data, so leaving it on adds no radio signal. Only the setup network (`OpenGauge-xxxx`) broadcasts, and that only appears during setup. If you'd rather the page closed, choose *Closes 10 minutes after last use*. To open it again, double-tap the gauge (controller board, which has an accelerometer), press its **BOOT** button, or restart it: the ring flashes cyan. Before v10 the page always closed after 10 minutes.
+
+**Who can open it.** Only devices on the same Wi-Fi as the gauge, not the internet. With no password, anyone on your Wi-Fi can change the gauge's settings, so set a **gauge password** if guests or other people use your network. The password also protects wireless uploads. Pages are plain `http` on your home network, so the password keeps people out but isn't encryption: don't reuse an important password. Saved passwords (Wi-Fi, MQTT, gauge) are never shown on any page: a password box left blank keeps the saved one, and `-` removes it.
 
 ### Pointer tuning
 
@@ -117,13 +131,13 @@ While you're tuning, the gauge ignores the feed. It goes back to live readings b
 
 ## Wireless updates
 
-Once the gauge is on your Wi-Fi it shows up in the Arduino IDE under **Tools → Port** as a network port, `opengauge-<type>` (see [Finding your gauge on the network](#finding-your-gauge-on-the-network)). Choose it and upload as normal; the ring fills green as the update goes in. The IDE asks for a password even if you didn't set one: type anything. If you set a password for wireless uploads on the setup page, use that.
+Once the gauge is on your Wi-Fi it shows up in the Arduino IDE under **Tools → Port** as a network port, `opengauge-<type>` (see [Finding your gauge on the network](#finding-your-gauge-on-the-network)). Choose it and upload as normal; the ring fills green as the update goes in. The IDE asks for a password even if you didn't set one: type anything. If you set a gauge password (a "password for wireless uploads" before v10), use that.
 
 An update goes into a spare slot in the flash and only takes over once it's complete and checked, so an interrupted upload leaves the old firmware running. Your settings aren't touched.
 
 ## Changing settings that are only on the setup page
 
-To change the Wi-Fi network or the wireless-upload password, hold **BOOT** while the ring is **red** at power-up. The setup page opens with your current settings, including the saved Wi-Fi password.
+To change the Wi-Fi network, hold **BOOT** while the ring is **red** at power-up. The setup page opens with your current settings. From v10 the saved passwords are left blank rather than shown: retype the Wi-Fi password when you pick a network, and leave the MQTT and gauge password boxes blank to keep them. The gauge password can also be changed on the settings page.
 
 If the saved Wi-Fi can't be found at start-up, the setup page opens by itself for 3 minutes. If no one uses it, the gauge goes back to trying the saved network and never reboots in a loop.
 
