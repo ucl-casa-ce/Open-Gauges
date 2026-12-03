@@ -11,7 +11,7 @@ One sketch runs all five stepper gauges: [wind direction](../OpenGauges_WindGaug
 - **Install from your browser (experimental):** a [web installer](https://ucl-casa-ce.github.io/Open-Gauges/stepper/) puts the firmware on a gauge from Chrome or Edge, with no Arduino IDE. (From v13.)
 - **Updates from GitHub:** the gauge checks for new versions once a day. Install one from its settings page or from Home Assistant, with no cable or IDE. (From v13.)
 - **Double-tap (controller board):** on the wind direction gauge, the ring shows a **wind rose** for 10 seconds, even at night: where the wind has come from over the last 6 hours, blue for now and then and white for most of the time. On the other gauges, a double-tap lights the backlight for a minute when it's off. (From v14.)
-- **Home Assistant:** the gauge adds itself through MQTT discovery, with its reading, backlight (on/off, brightness, colour), backlight mode, a re-home button and firmware updates. (From v13.)
+- **Home Assistant:** the gauge adds itself through MQTT discovery, with its reading, backlight (on/off, brightness, colour), backlight mode, a re-home button and firmware updates. (From v13.) On a shared broker where your login can only publish under your own area, set a **topic prefix**. (From v15.)
 - **Wireless updates (OTA):** after the first USB upload, upload over Wi-Fi from the Arduino IDE.
 - **Optional gauge password:** one password protects the settings page and wireless uploads, and saved passwords are never shown on any page. (From v10.)
 - **Never hangs on homing:** if the magnet isn't found the gauge carries on, shows a red warning LED and retries every hour.
@@ -163,7 +163,7 @@ The web installer and the update check both read `docs/stepper/` in this reposit
 1. Raise `FW_VERSION` at the top of the sketch.
 2. In the Arduino IDE, with Partition Scheme **Minimal SPIFFS (1.9MB APP with OTA)**, choose **Sketch → Export Compiled Binary**. The sketch folder gets a `build/esp32.esp32.esp32c3/` folder.
 3. Copy the build into `docs/stepper` with the script there, giving the build folder, the new version number and a one-line note:
-   `sh docs/stepper/publish.sh Contributed/OpenGauges_Stepper_Firmware/firmware/OpenGauges_ESP32C3_v14/build/esp32.esp32.esp32c3 14 "What's new"`
+   `sh docs/stepper/publish.sh Contributed/OpenGauges_Stepper_Firmware/firmware/OpenGauges_ESP32C3_v15/build/esp32.esp32.esp32c3 15 "What's new"`
    It copies the four parts (bootloader, partition table, boot_app0 and the app), and updates `ota.json` (version, size, notes) and `manifest.json`. It refuses a build that isn't Minimal SPIFFS. The installer writes the four parts separately rather than one merged image, so a gauge's saved Wi-Fi and settings survive unless you choose to erase.
 4. The `build/` folder itself stays out of git (it's in `firmware/.gitignore`).
 5. Commit and push. Gauges pick the new version up within a day, or straight away with **Check for update**. GitHub can take a few minutes to serve the new files.
@@ -174,7 +174,8 @@ From v13 a gauge can add itself to [Home Assistant](https://www.home-assistant.i
 
 1. Choose **On**.
 2. Enter Home Assistant's MQTT broker: its IP address (or `homeassistant.local`), port (usually 1883), username and password. If you use the Mosquitto add-on, that's the Home Assistant machine itself, with a Home Assistant user. Leave the server blank if your weather feed already comes from that broker.
-3. Press **Save Home Assistant**. The status line shows **✓ Connected** once it's in.
+3. **Topic prefix** (from v15): leave it blank unless your broker is shared and your login can only publish under your own area, such as `personal/yourname/` on a university broker. The broker accepts the connection but quietly drops anything published outside that area, so the gauge shows **✓ Connected** but never turns up. With a prefix, the gauge uses `<prefix>opengauge/<id>/…` for its state and commands and `<prefix>homeassistant/…` for discovery. In Home Assistant, open the MQTT integration's **Configure MQTT options**, turn on discovery and set the **discovery prefix** to the same thing plus `homeassistant` (for example `personal/yourname/homeassistant`). That also keeps other people's devices on the shared broker out of your Home Assistant.
+4. Press **Save Home Assistant**. The status line shows **✓ Connected** once it's in.
 
 The gauge appears under **Settings → Devices & services → MQTT** as *Open Gauge <type>*, with:
 
