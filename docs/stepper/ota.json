@@ -1,6 +1,6 @@
 {
-  "version": 16,
+  "version": 18,
   "bin": "opengauges-stepper.bin",
-  "size": 1504832,
-  "notes": "Simpler Home Assistant settings; the Home Assistant login is always used"
+  "size": 1507072,
+  "notes": "Find LED 0 on the settings page; steadier homing"
 }
