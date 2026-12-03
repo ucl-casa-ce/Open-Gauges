@@ -1,6 +1,6 @@
 {
   "name": "Open Gauges stepper gauge",
-  "version": "15",
+  "version": "16",
   "new_install_prompt_erase": true,
   "builds": [
     {

@@ -1,6 +1,6 @@
 {
-  "version": 15,
+  "version": 16,
   "bin": "opengauges-stepper.bin",
-  "size": 1504320,
-  "notes": "Home Assistant topic prefix, for shared brokers like cetools"
+  "size": 1504832,
+  "notes": "Simpler Home Assistant settings; the Home Assistant login is always used"
 }
