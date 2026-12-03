@@ -1,6 +1,6 @@
 {
-  "version": 14,
+  "version": 15,
   "bin": "opengauges-stepper.bin",
-  "size": 1502832,
-  "notes": "Double-tap the wind direction gauge for a wind rose (last 6 hours); other gauges light the backlight for a minute."
+  "size": 1504320,
+  "notes": "Home Assistant topic prefix, for shared brokers like cetools"
 }
